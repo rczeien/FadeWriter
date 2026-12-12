@@ -1,6 +1,24 @@
-# Build output
-bin/
-obj/
+# Build output (compiled binaries)
+[Bb]in/
+[Oo]bj/
+[Dd]ebug/
+[Rr]elease/
+x64/
+x86/
+[Aa]rm64/
+[Pp]ublish/
+artifacts/
+*.exe
+*.dll
+*.pdb
+
+# NuGet packages (restored on build; never committed)
+*.nupkg
+*.snupkg
+[Pp]ackages/
+.nuget/
+project.lock.json
+project.fragment.lock.json
 
 # Visual Studio / Rider / VS Code
 .vs/
@@ -9,6 +27,7 @@ obj/
 *.user
 *.suo
 *.slnx.user
+*.userprefs
 
 # OS
 Thumbs.db
