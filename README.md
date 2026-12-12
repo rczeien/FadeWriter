@@ -32,3 +32,8 @@ dotnet run --project FadeWriter.csproj
 
 A WPF window hosts the editor in WebView2. The editor lives in `wwwroot/index.html`; the window, tray icon and log
 files are in the C# files.
+
+## License
+
+Free to use, including at work, but not for sale. Copyright © 2026 Richard Zeien II. All rights reserved.
+See [LICENSE](LICENSE) for the terms.
