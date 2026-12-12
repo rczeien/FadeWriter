@@ -1,0 +1,814 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fade Writer</title>
+<style>
+  :root { --bg:#151517; --bar:#18181b; --line:#222226; --ink:#ecebe6; --dim:#a3a1a9; --on:#2a2a2f; --glow:#f0b49c; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { background: var(--bg); color: var(--ink); font: 14px "Segoe UI", system-ui, sans-serif; display: flex; flex-direction: column; overflow: hidden; user-select: none; }
+
+  .bar { height: 44px; flex: none; display: flex; align-items: center; justify-content: space-between; padding: 0 10px; background: var(--bar); border-bottom: 1px solid var(--line); }
+  .group { display: flex; align-items: center; gap: 2px; }
+  .bar button { width: 34px; height: 32px; border: 0; border-radius: 6px; background: none; color: var(--ink); cursor: pointer; display: flex; align-items: center; justify-content: center; font-size: 14px; }
+  .bar button:hover { background: #222227; }
+  .bar button.on { background: var(--on); color: var(--glow); }
+  .bar button:focus-visible, .tab:focus-visible, .tab .x:focus-visible { outline: 2px solid var(--glow); outline-offset: 1px; }
+  .bar .sep { width: 1px; height: 20px; margin: 0 6px; background: #2e2e34; }
+  .bar .quiet { color: var(--dim); }
+  @media (max-width: 470px) { .bar { height: auto; min-height: 44px; flex-wrap: wrap; row-gap: 2px; padding: 4px 10px; } }   /* narrow window: wrap rather than hide buttons */
+
+  .tabs { height: 38px; flex: none; display: flex; align-items: center; gap: 4px; padding: 0 8px; background: var(--bar); border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
+  .tabs[hidden] { display: none; }
+  .tab { position: relative; display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 6px 0 12px; border-radius: 7px; max-width: 170px; min-width: 64px; flex: 0 1 auto; font-size: 13px; color: var(--dim); cursor: default; }
+  .tab:hover { background: #202024; color: var(--ink); }
+  .tab.on { background: #2c2c32; color: var(--ink); font-weight: 600; }
+  .tab.on::after { content: ""; position: absolute; left: 10px; right: 10px; bottom: -5px; height: 2px; border-radius: 2px; background: var(--glow); }
+  .tab .lab { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 auto; min-width: 0; transition: opacity 1.5s linear; }
+  .tab .lab[contenteditable="true"] { overflow: visible; text-overflow: clip; padding: 2px 6px; margin-left: -6px; border-radius: 4px; background: var(--bg); box-shadow: inset 0 0 0 1px var(--glow); outline: none; user-select: text; opacity: 1 !important; cursor: text; }
+  .tab .x { width: 20px; height: 20px; flex: none; border: 0; border-radius: 4px; background: none; color: var(--dim); display: flex; align-items: center; justify-content: center; cursor: pointer; opacity: .7; }
+  .tab .x:hover { background: #34343a; opacity: 1; }
+
+  .scroll { flex: 1; min-height: 0; overflow-y: auto; }
+  .scroll::-webkit-scrollbar { width: 10px; }
+  .scroll::-webkit-scrollbar-thumb { background: #2e2e34; border-radius: 5px; border: 3px solid var(--bg); }
+  .scroll::-webkit-scrollbar-track { background: transparent; }
+
+  .ed { min-height: 100%; padding: 36px 40px 40vh 48px; outline: none; user-select: text; -webkit-user-select: text; caret-color: var(--glow);
+        font: 21px/1.55 Georgia, "Times New Roman", serif; overflow-wrap: anywhere; position: relative; }
+  .ed[hidden] { display: none; }
+  /* Fading (designed in Fade Curve Lab). For age x from 0 to 1 over the fade time:
+       opacity = 1 - 0.63*x                      (set from script)
+       glow    = max(0, (x - 0.5) / 0.5) ^ 3     (set from script as --halo)
+     Glow 1 = the ink thinned to half, with a soft halo of the same colour around the letters. */
+  @property --halo { syntax: '<number>'; inherits: true; initial-value: 0; }   /* not --glow: that's the accent colour */
+  .ed > .blk { margin: 0 0 1.55em; --halo: 0; transition: opacity 1.5s linear, --halo 1.5s linear; }
+  .ed > .blk:not(.imgblock) { color: rgba(236, 235, 230, calc(1 - 0.5 * var(--halo)));
+    text-shadow: 0 0 calc(2px + 10px * var(--halo)) rgba(236, 235, 230, calc(0.75 * var(--halo))); }
+  .ed .blk > * { margin: 0; }
+  .ed ul, .ed ol { padding-left: 26px; }
+  .ed.empty::before { content: "Write something. It will fade."; color: #5e5c64; font-style: italic; position: absolute; pointer-events: none; }
+  .ed .imgblock { user-select: none; }
+  .ed .imgblock img { display: block; max-width: 100%; max-height: 60vh; border-radius: 6px; }
+  .ed .imgblock.sel img { outline: 2px solid var(--glow); outline-offset: 2px; }
+  ::selection { background: rgba(240,180,156,.3); }
+
+  .timing { position: absolute; top: 50px; right: 64px; width: min(300px, calc(100vw - 16px)); padding: 16px 18px 12px; border-radius: 10px; background: #232327; border: 1px solid #34343a; box-shadow: 0 16px 40px rgba(0,0,0,.55); display: flex; flex-direction: column; gap: 16px; font-size: 13px; z-index: 10; }
+  .timing[hidden] { display: none; }
+  .timing::before { content: ""; position: absolute; top: -6px; right: var(--arrow, 30px); width: 10px; height: 10px; background: #232327; border-left: 1px solid #34343a; border-top: 1px solid #34343a; transform: rotate(45deg); }
+  .timing .row { display: flex; flex-direction: column; gap: 8px; }
+  .timing .head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; color: #d6d4cf; }
+  .timing .val { color: var(--glow); font-weight: 600; white-space: nowrap; }
+  .timing input[type=range] { -webkit-appearance: none; appearance: none; width: 100%; height: 20px; margin: 0; background: transparent; cursor: pointer; outline: none; --p: 50%; }
+  .timing input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: linear-gradient(to right, var(--glow) var(--p), #3a3a41 var(--p)); }
+  .timing input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 16px; height: 16px; margin-top: -6px; border-radius: 50%; background: var(--glow); border: 2px solid #232327; box-shadow: 0 0 0 1px rgba(240,180,156,.5); transition: box-shadow .15s ease; }
+  .timing input[type=range]:hover::-webkit-slider-thumb { box-shadow: 0 0 0 4px rgba(240,180,156,.14); }
+  .timing input[type=range]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 5px rgba(240,180,156,.28); }
+  .timing .ends { display: flex; justify-content: space-between; font-size: 11px; color: #8f8d96; }
+  .timing .rule { height: 1px; background: #34343a; }
+  .timing .foot { display: flex; justify-content: flex-end; align-items: center; gap: 8px; font-size: 12px; color: #8f8d96; }
+  .timing .foot button { border: 0; background: none; color: var(--dim); font: inherit; padding: 4px 8px; border-radius: 5px; cursor: pointer; }
+  .timing .foot button:hover { background: #2e2e34; color: var(--ink); }
+  .about { position: fixed; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center; background: rgba(10,10,12,.55); }
+  .about[hidden] { display: none; }
+  .about .card { width: 280px; padding: 26px 24px 18px; border-radius: 12px; background: #232327; border: 1px solid #34343a; box-shadow: 0 20px 50px rgba(0,0,0,.6); display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; }
+  .about img { width: 64px; height: 64px; margin-bottom: 8px; }
+  .about h2 { margin: 0; font: 400 22px/1.2 Georgia, serif; color: var(--ink); }
+  .about .ver { font-size: 12px; color: #8f8d96; }
+  .about p { margin: 12px 0 4px; font: italic 15px/1.5 Georgia, serif; color: #d6d4cf; user-select: text; }
+  .about button { margin-top: 10px; border: 0; background: none; color: var(--dim); font: inherit; font-size: 13px; padding: 6px 14px; border-radius: 6px; cursor: pointer; }
+  .about button:hover { background: #2e2e34; color: var(--ink); }
+  .about button:focus-visible { outline: none; background: #2e2e34; color: var(--ink); }
+  .timing button:focus-visible { outline: 2px solid var(--glow); outline-offset: 2px; }
+</style>
+</head>
+<body>
+  <div class="bar" role="toolbar" aria-label="Formatting">
+    <div class="group">
+      <button data-cmd="bold" title="Bold (Ctrl+B)" aria-label="Bold" style="font-weight:700">B</button>
+      <button data-cmd="italic" title="Italic (Ctrl+I)" aria-label="Italic" style="font-style:italic;font-family:Georgia,serif;font-size:15px">I</button>
+      <button data-cmd="underline" title="Underline (Ctrl+U)" aria-label="Underline" style="text-decoration:underline">U</button>
+      <button data-cmd="strikeThrough" title="Strikethrough (Ctrl+Shift+X)" aria-label="Strikethrough" style="text-decoration:line-through">S</button>
+      <span class="sep"></span>
+      <button data-cmd="insertUnorderedList" title="Bulleted list (Ctrl+Shift+8)" aria-label="Bulleted list">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4" cy="6" r="1" fill="currentColor"/><circle cx="4" cy="12" r="1" fill="currentColor"/><circle cx="4" cy="18" r="1" fill="currentColor"/></svg>
+      </button>
+      <button data-cmd="insertOrderedList" title="Numbered list (Ctrl+Shift+7)" aria-label="Numbered list">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M10 6h10M10 12h10M10 18h10"/><path d="M4 4.5l1.5-1V9" stroke-width="1.6"/><path d="M3.5 13.5c.4-.8 2.5-.9 2.5.4 0 1-2.5 2-2.5 3.6h2.6" stroke-width="1.6"/></svg>
+      </button>
+      <button data-cmd="removeFormat" class="quiet" title="Clear formatting (Ctrl+\)" aria-label="Clear formatting">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 5h12M12 5l-4 14M4 20l16-16"/></svg>
+      </button>
+    </div>
+    <div class="group">
+      <button id="tuckBtn" class="quiet on" title="Tuck away when I click elsewhere: on" aria-label="Tuck away when I click elsewhere" aria-pressed="true">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v10"/><path d="M8 10l4 4 4-4"/><path d="M4 19h16"/></svg>
+      </button>
+      <button id="timingBtn" class="quiet" title="Fade timing" aria-label="Fade timing" aria-expanded="false" aria-controls="timing">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12M6 21h12"/><path d="M7.5 3c0 4.5 4.5 6 4.5 9s-4.5 4.5-4.5 9M16.5 3c0 4.5-4.5 6-4.5 9s4.5 4.5 4.5 9"/><path d="M9.5 19h5" stroke-width="2.4" opacity=".7"/></svg>
+      </button>
+      <button id="newTab" class="quiet" title="New tab (Ctrl+T)" aria-label="New tab">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+      </button>
+      <button id="folder" class="quiet" title="Open log folder" aria-label="Open log folder">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+      </button>
+      <button id="aboutBtn" class="quiet" title="About Fade Writer" aria-label="About Fade Writer">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6"/><circle cx="12" cy="7.6" r=".9" fill="currentColor" stroke="none"/></svg>
+      </button>
+    </div>
+  </div>
+
+  <div class="tabs" id="tabs" role="tablist" aria-label="Documents" hidden></div>
+
+  <div class="scroll" id="scroll"></div>
+
+  <div class="about" id="about" hidden>
+    <div class="card" role="dialog" aria-modal="true" aria-labelledby="aboutTitle">
+      <img src="icon.png" alt="">
+      <h2 id="aboutTitle">Fade Writer</h2>
+      <div class="ver">Version 1</div>
+      <p>Made by Richard Zeien II for fun.</p>
+      <button id="aboutClose" type="button">Close</button>
+    </div>
+  </div>
+
+  <div class="timing" id="timing" role="dialog" aria-label="Fade timing" hidden>
+    <div class="row">
+      <div class="head"><label for="textFade">Text fades over</label><span class="val" id="textVal"></span></div>
+      <input id="textFade" type="range" min="0" max="8" step="1">
+      <div class="ends"><span>5 min</span><span>1 day</span></div>
+    </div>
+    <div class="rule"></div>
+    <div class="row">
+      <div class="head"><label for="tabFade">Tabs disappear after</label><span class="val" id="tabVal"></span></div>
+      <input id="tabFade" type="range" min="0" max="6" step="1">
+      <div class="ends"><span>1 hour</span><span>1 week</span></div>
+    </div>
+    <div class="foot"><button id="timingReset" type="button">Reset to defaults</button></div>
+  </div>
+
+<script>
+(() => {
+  const MIN = 60 * 1000, HOUR = 60 * MIN, DAY = 24 * HOUR;
+  // Slider stops. The fade times are set from the hourglass menu and remembered between runs.
+  const TEXT_STEPS = [[5 * MIN, '5 min'], [10 * MIN, '10 min'], [15 * MIN, '15 min'], [30 * MIN, '30 min'], [HOUR, '1 hour'],
+                      [2 * HOUR, '2 hours'], [4 * HOUR, '4 hours'], [8 * HOUR, '8 hours'], [DAY, '1 day']];
+  const TAB_STEPS  = [[HOUR, '1 hour'], [4 * HOUR, '4 hours'], [12 * HOUR, '12 hours'], [DAY, '1 day'],
+                      [2 * DAY, '2 days'], [3 * DAY, '3 days'], [7 * DAY, '1 week']];
+  const TEXT_DEFAULT = 4, TAB_DEFAULT = 3;
+  const clampStep = (v, steps, d) => (Number.isInteger(v) && v >= 0 && v < steps.length) ? v : d;
+  let textStep = TEXT_DEFAULT, tabStep = TAB_DEFAULT;
+  try {
+    const saved = JSON.parse(localStorage.getItem('fw.timing') || '{}');
+    textStep = clampStep(saved.text, TEXT_STEPS, TEXT_DEFAULT);
+    tabStep = clampStep(saved.tab, TAB_STEPS, TAB_DEFAULT);
+  } catch { }
+  let FADE_MS = TEXT_STEPS[textStep][0];  // a block is gone this long after it was last touched
+  let TAB_MS  = TAB_STEPS[tabStep][0];    // an extra tab is gone this long after it was last edited
+  const WAIT_MS = 10 * MIN;
+  // Nothing fades to nothing: right before it goes, text and tab names are still faintly there.
+  const TAB_FLOOR = 0.3;
+  const textOpacity = (x) => Math.min(1, Math.max(0, 1 - 0.63 * x));
+  const textGlow = (x) => Math.pow(Math.max(0, (x - 0.5) / 0.5), 3);
+  const fadeTo = (floor, left) => (floor + (1 - floor) * Math.min(1, Math.max(0, left))).toFixed(3);              // a block is written once it has been left alone this long
+  const TICK_MS = 5000;
+
+  const scroll = document.getElementById('scroll');
+  const tabbar = document.getElementById('tabs');
+  const hopper = new Map();              // block id -> { due, ed }
+  let tabs = [];                         // { id, name, ed, edited, top }
+  let active = null;
+  let seq = 0, tabSeq = 0, noteSeq = 0;
+  let renaming = null;
+  let dragFromEditor = false;
+
+  const post = (msg) => { try { window.chrome.webview.postMessage(msg); } catch { } };
+  const newId = () => 'b' + Date.now().toString(36) + (++seq);
+  document.execCommand('defaultParagraphSeparator', false, 'p');
+
+  // ---------- blocks: each block is a real element, <div class="blk" data-b="its id" data-t="last edit">.
+  // A document holds only blocks; text sits in paragraphs and lists inside them. An image is a block of its own.
+  // Enter on an empty line ends a block and starts a new one. Selections and formatting can cross blocks.
+  const isBlk = (n) => !!(n && n.nodeType === 1 && n.classList.contains('blk'));
+  const isImage = (n) => isBlk(n) && n.classList.contains('imgblock');
+  const isBlank = (el) => !el.querySelector('img') && el.textContent.trim() === '';
+  const isEmptyBlk = (b) => !isImage(b) && b.textContent.trim() === '';
+  const blocksOf = (ed) => [...ed.children].filter(b => isBlk(b) && !b.dataset.leaving);
+  const LINE_TAGS = new Set(['P', 'DIV', 'UL', 'OL', 'BLOCKQUOTE', 'PRE', 'H1', 'H2', 'H3']);
+  function makeBlk(t) {
+    const b = document.createElement('div'); b.className = 'blk';
+    b.dataset.b = newId(); b.dataset.t = String(t || Date.now());
+    return b;
+  }
+  const emptyBlk = () => { const b = makeBlk(); b.innerHTML = '<p><br></p>'; return b; };
+  function caretBlk(ed) {
+    const sel = getSelection(); if (!sel.rangeCount) return null;
+    let n = sel.anchorNode; if (!n || !ed.contains(n)) return null;
+    if (n === ed) n = ed.childNodes[sel.anchorOffset] || ed.lastChild;
+    const el = n && (n.nodeType === 1 ? n : n.parentElement);
+    const b = el && el.closest('.blk');
+    return b && ed.contains(b) ? b : null;
+  }
+  function placeCaret(node, offset) {
+    const r = document.createRange(); r.setStart(node, offset); r.collapse(true);
+    const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r);
+  }
+  function caretToEnd(el) {                       // into the deepest last line, never loose inside a block
+    let n = el;
+    while (n.lastElementChild && !['BR', 'IMG'].includes(n.lastElementChild.tagName)) n = n.lastElementChild;
+    const r = document.createRange(); r.selectNodeContents(n); r.collapse(false);
+    const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r);
+  }
+  function caretToStart(el) {
+    let n = el;
+    while (n.firstElementChild && !['BR', 'IMG'].includes(n.firstElementChild.tagName)) n = n.firstElementChild;
+    placeCaret(n, 0);
+  }
+  function keepSelection(fn) {
+    const sel = getSelection(); const r = sel.rangeCount ? sel.getRangeAt(0) : null;
+    const saved = r ? [r.startContainer, r.startOffset, r.endContainer, r.endOffset] : null;
+    fn();
+    if (saved && saved[0].isConnected && saved[2].isConnected) {
+      try { const nr = document.createRange(); nr.setStart(saved[0], saved[1]); nr.setEnd(saved[2], saved[3]); sel.removeAllRanges(); sel.addRange(nr); } catch { }
+    }
+  }
+  // Changes the app makes itself (tidying, fading out, images) are not edits.
+  function quiet(ed, fn) { try { fn(); } finally { if (ed._watch) ed._watch.takeRecords(); } }
+
+  // Keep the document's shape: only blocks at the top, only lines inside blocks, every block with its own id.
+  function tidy(ed) {
+    keepSelection(() => {
+      let prev = null;
+      for (const n of [...ed.childNodes]) {
+        if (isBlk(n)) { prev = n; continue; }
+        if (n.nodeType === 3 && !n.textContent.trim()) { n.remove(); continue; }
+        if (!prev) { prev = makeBlk(); n.before(prev); }   // loose content joins the block before it
+        prev.appendChild(n);
+      }
+      for (const b of [...ed.children]) {
+        if (!isBlk(b) || isImage(b) || b.dataset.leaving) continue;
+        for (let inner; (inner = b.querySelector('.blk'));) inner.replaceWith(...inner.childNodes);   // no blocks in blocks
+        // the browser sometimes puts a list (or another line) inside a paragraph: lift it out, so a block is a flat run of lines
+        for (let pass = 0; pass < 5; pass++) {
+          const wrapper = [...b.children].find(el => (el.tagName === 'P' || el.tagName === 'DIV') && [...el.children].some(ch => LINE_TAGS.has(ch.tagName)));
+          if (!wrapper) break;
+          let run = null;
+          for (const n of [...wrapper.childNodes]) {
+            if (n.nodeType === 1 && LINE_TAGS.has(n.tagName)) { run = null; wrapper.before(n); continue; }
+            if (n.nodeType === 3 && !n.textContent.trim() && !run) { n.remove(); continue; }
+            if (!run) { run = document.createElement('p'); wrapper.before(run); }
+            run.appendChild(n);
+          }
+          wrapper.remove();
+        }
+        let cur = null;
+        for (const n of [...b.childNodes]) {
+          if (n.nodeType === 1 && LINE_TAGS.has(n.tagName)) { cur = null; continue; }
+          if (n.nodeType === 3 && !n.textContent.trim() && !cur) { n.remove(); continue; }
+          if (!cur) { cur = document.createElement('p'); n.before(cur); }
+          cur.appendChild(n);
+        }
+        if (!b.firstChild) b.innerHTML = '<p><br></p>';
+      }
+      for (const b of [...ed.children]) if (isBlk(b) && !isImage(b) && !b.dataset.leaving) splitAtBlankLines(ed, b);
+      const seen = new Set();
+      for (const b of blocksOf(ed)) {
+        if (!b.dataset.b || seen.has(b.dataset.b)) b.dataset.b = newId();   // a copied block gets its own id
+        if (!b.dataset.t) b.dataset.t = String(Date.now());
+        seen.add(b.dataset.b);
+      }
+      const c = caretBlk(ed);
+      for (const b of blocksOf(ed)) {
+        if (isEmptyBlk(b) && b !== c && blocksOf(ed).length > 1) { hopper.delete(b.dataset.b); b.remove(); }
+      }
+      if (!blocksOf(ed).length) ed.appendChild(emptyBlk());
+      const last = blocksOf(ed).pop();
+      if (isImage(last)) ed.appendChild(emptyBlk());       // always somewhere to type after an image
+    });
+  }
+  // Any blank line ends a block: an empty line, or two line breaks in a row (Shift+Enter twice, pasted gaps, a blank
+  // line inside a bullet). Lines after it move into a new block below. A blank line the cursor is sitting on is left
+  // alone until the cursor moves on, so it doesn't split while you're still deciding what to type there.
+  function caretPoint() { const sel = getSelection(); return sel.rangeCount && sel.isCollapsed ? [sel.anchorNode, sel.anchorOffset] : null; }
+  const hasText = (n) => !!n && (n.textContent.trim() !== '' || (n.nodeType === 1 && !!n.querySelector('img')));
+  function followingContent(line, b) {              // is there anything written after this point in the block?
+    for (let n = line.nextSibling; n; n = n.nextSibling) if (hasText(n)) return true;
+    if (line.tagName === 'LI') { for (let n = line.parentElement.nextSibling; n; n = n.nextSibling) if (hasText(n)) return true; }
+    return false;
+  }
+  function carryPending(from, to) {                 // the moved half keeps any write still waiting for it
+    const h = hopper.get(from.dataset.b);
+    if (h) hopper.set(to.dataset.b, { due: h.due, ed: h.ed });
+  }
+  function moveRestToNewBlock(b, line, firstLine) {
+    // firstLine (may be null) opens the new block; then come the remaining bullets (if line is a bullet) and every later line
+    const nb = makeBlk(+b.dataset.t);
+    if (firstLine) nb.appendChild(firstLine);
+    let after = line;
+    if (line.tagName === 'LI') {
+      const list = line.parentElement, rest = [];
+      for (let n = line.nextSibling; n; n = n.nextSibling) rest.push(n);
+      if (rest.some(hasText)) { const nl = document.createElement(list.tagName); nl.append(...rest); nb.appendChild(nl); }
+      else rest.forEach(n => n.remove());
+      after = list;
+    }
+    const later = []; for (let n = after.nextSibling; n; n = n.nextSibling) later.push(n);
+    nb.append(...later);
+    if (!nb.firstChild) nb.innerHTML = '<p><br></p>';
+    b.after(nb);
+    carryPending(b, nb);
+    return nb;
+  }
+  function splitAtBlankLines(ed, b) {
+    const caret = caretPoint();
+    const caretIn = (r) => { try { return !!caret && r.isPointInRange(caret[0], caret[1]); } catch { return false; } };
+    for (let guard = 0; guard < 50; guard++) {
+      let did = false;
+      // 1. an empty line between written lines
+      for (const line of [...b.children]) {
+        if ((line.tagName !== 'P' && line.tagName !== 'DIV') || hasText(line)) continue;
+        if (!line.previousElementSibling || !followingContent(line, b)) continue;
+        const r = document.createRange(); r.selectNode(line);
+        if (caretIn(r) || (caret && line.contains(caret[0]))) continue;
+        const later = []; for (let n = line.nextSibling; n; n = n.nextSibling) later.push(n);
+        line.remove();
+        const nb = makeBlk(+b.dataset.t); nb.append(...later); b.after(nb);
+        carryPending(b, nb);
+        did = true; break;
+      }
+      if (did) { b = b.nextElementSibling; continue; }
+      // 2. two line breaks in a row inside a line (or a bullet)
+      for (const line of b.querySelectorAll(':scope > p, :scope > div, :scope > ul > li, :scope > ol > li')) {
+        const brs = [...line.querySelectorAll('br')];
+        for (let i = 0; i < brs.length - 1 && !did; i++) {
+          const br1 = brs[i], br2 = brs[i + 1];
+          const gap = document.createRange(); gap.setStartAfter(br1); gap.setEndBefore(br2);
+          if (gap.toString().trim() !== '' || gap.cloneContents().querySelector && gap.cloneContents().querySelector('img')) continue;   // something between them
+          const tail = document.createRange(); tail.setStartAfter(br2); tail.setEnd(line, line.childNodes.length);
+          const tailHasText = tail.toString().trim() !== '';
+          if (!tailHasText && !followingContent(line, b)) continue;          // a gap at the very end: nothing to split off
+          const blank = document.createRange(); blank.setStartAfter(br1); blank.setEndAfter(br2);
+          if (caretIn(blank)) continue;                                      // the cursor is on that blank line
+          const moved = tail.extractContents();
+          const cut = document.createRange(); cut.setStartBefore(br1); cut.setEndAfter(br2); cut.deleteContents();
+          if (!hasText(line) && !line.querySelector('br')) line.appendChild(document.createElement('br'));
+          let first = null;
+          if (tailHasText) { first = document.createElement(line.tagName === 'LI' ? 'p' : line.tagName); first.appendChild(moved); }
+          moveRestToNewBlock(b, line, first);
+          did = true;
+        }
+        if (did) break;
+      }
+      if (!did) break;
+      const next = b.nextElementSibling; if (isBlk(next)) b = next;
+    }
+  }
+  const markEmpty = (ed) => ed.classList.toggle('empty', blocksOf(ed).length === 1 && isEmptyBlk(blocksOf(ed)[0]));
+  const tabOf = (ed) => tabs.find(t => t.ed === ed);
+
+  // ---------- edits: whatever blocks an edit actually changed are refreshed and go into the hopper
+  function refresh(ed, b, now) {
+    b.dataset.t = String(now); b.style.opacity = ''; b.style.removeProperty('--halo');
+    if (isEmptyBlk(b)) hopper.delete(b.dataset.b);                // empty blocks are never written
+    else hopper.set(b.dataset.b, { due: now + WAIT_MS, ed });
+  }
+  function edited(ed, records) {
+    const undo = /^history/.test(ed._inputType || ''); ed._inputType = '';
+    quiet(ed, () => tidy(ed));
+    const changed = new Set();
+    const note = (n) => { const el = n && (n.nodeType === 1 ? n : n.parentElement); const b = el && el.isConnected && el.closest('.blk'); if (b && ed.contains(b) && !isImage(b)) changed.add(b); };
+    for (const r of records) { if (r.target !== ed) note(r.target); for (const n of r.addedNodes) note(n); }
+    // undo that empties a block takes the block away entirely
+    if (undo) {
+      const c = caretBlk(ed);
+      if (c && isEmptyBlk(c) && blocksOf(ed).length > 1) {
+        const prev = blocksOf(ed)[blocksOf(ed).indexOf(c) - 1] || blocksOf(ed)[1];
+        quiet(ed, () => { hopper.delete(c.dataset.b); changed.delete(c); c.remove(); });
+        if (prev && !isImage(prev)) caretToEnd(prev);
+      }
+    }
+    if (!changed.size) { markEmpty(ed); return; }
+    const now = Date.now();
+    for (const b of changed) if (b.isConnected) refresh(ed, b, now);
+    const t = tabOf(ed); if (t) { t.edited = now; updateTabs(); }
+    markEmpty(ed);
+  }
+  // Enter on an empty line: end this block and start a new one (taking any lines below with it)
+  function enterKey(ed, e) {
+    if (e.key !== 'Enter' || e.shiftKey || e.ctrlKey || e.altKey || e.metaKey || e.isComposing) return;
+    const sel = getSelection(); if (!sel.rangeCount || !sel.isCollapsed) return;
+    const blk = caretBlk(ed); if (!blk || isImage(blk)) return;
+    let line = sel.anchorNode; while (line && line.parentNode !== blk) line = line.parentNode;
+    if (!line || line.nodeType !== 1 || line.tagName === 'UL' || line.tagName === 'OL') return;   // in a list: an empty bullet leaves the list first
+    if (!isBlank(line)) return;
+    e.preventDefault();
+    if (!line.previousSibling) return;                // an empty line at the top of a block: nothing to end
+    const after = []; for (let n = line.nextSibling; n; n = n.nextSibling) after.push(n);
+    let nb;
+    quiet(ed, () => {
+      line.remove();
+      nb = makeBlk(after.length ? +blk.dataset.t : Date.now());
+      if (after.length) nb.append(...after); else nb.innerHTML = '<p><br></p>';
+      blk.after(nb);
+      caretToStart(nb);
+    });
+    const h = hopper.get(blk.dataset.b);              // lines carried into the new block keep any pending write
+    if (h && after.length && !isEmptyBlk(nb)) hopper.set(nb.dataset.b, { due: h.due, ed });
+    if (nb.getBoundingClientRect().bottom > scroll.getBoundingClientRect().bottom) nb.scrollIntoView({ block: 'nearest' });
+    markEmpty(ed);
+  }
+
+  // ---------- writing to the log
+  const blkById = (ed, id) => ed.querySelector(`.blk[data-b="${id}"]`);
+  function blockText(b) {
+    const parts = [];
+    for (const el of b.children) {
+      if (el.tagName === 'UL' || el.tagName === 'OL') {
+        let n = 0;
+        for (const li of el.querySelectorAll('li')) { const t = li.innerText.trim(); n++; if (t) parts.push((li.parentElement.tagName === 'OL' ? n + '. ' : '- ') + t); }
+      } else parts.push(el.innerText.replace(/\s+$/, ''));
+    }
+    return parts.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  }
+  function write(id) {
+    const h = hopper.get(id); hopper.delete(id);
+    if (!h || !h.ed.isConnected) return;
+    const b = blkById(h.ed, id); if (!b) return;
+    const t = blockText(b); if (t) post({ type: 'write', text: t });
+  }
+  function writeTab(t) { for (const [id, h] of [...hopper]) if (h.ed === t.ed) write(id); }
+
+  // ---------- images: always a block of their own, never inline
+  function insertImages(ed, files, atBlk) {
+    const imgs = [...files].filter(f => f && f.type && f.type.startsWith('image/'));
+    if (!imgs.length) return false;
+    ed.focus();
+    let anchor = atBlk || caretBlk(ed) || blocksOf(ed).pop();
+    for (const f of imgs) {
+      const reader = new FileReader();
+      reader.onload = () => {
+        quiet(ed, () => {
+          const box = makeBlk(); box.classList.add('imgblock'); box.contentEditable = 'false';
+          const img = document.createElement('img'); img.src = reader.result; img.alt = ''; img.draggable = false;
+          box.appendChild(img);
+          if (!anchor || !anchor.isConnected) ed.appendChild(box);
+          else if (isEmptyBlk(anchor)) anchor.before(box);   // keep the empty block to type in
+          else anchor.after(box);
+          anchor = box;
+          let next = box.nextElementSibling;
+          if (!isBlk(next) || isImage(next)) { next = emptyBlk(); box.after(next); }
+          caretToEnd(next);
+        });
+        post({ type: 'image', dataUrl: reader.result });   // images go straight to the log folder
+        const t = tabOf(ed); if (t) { t.edited = Date.now(); updateTabs(); }
+        markEmpty(ed);
+      };
+      reader.readAsDataURL(f);
+    }
+    return true;
+  }
+
+  // ---------- editors
+  function makeEditor() {
+    const ed = document.createElement('div');
+    ed.className = 'ed'; ed.contentEditable = 'true'; ed.spellcheck = true;
+    ed.setAttribute('aria-label', 'Document'); ed.setAttribute('role', 'textbox'); ed.setAttribute('aria-multiline', 'true');
+    ed.appendChild(emptyBlk());
+    ed._watch = new MutationObserver((records) => edited(ed, records));
+    ed._watch.observe(ed, { childList: true, characterData: true, subtree: true });
+    ed.addEventListener('beforeinput', (e) => { ed._inputType = e.inputType; });
+    ed.addEventListener('keydown', (e) => enterKey(ed, e));
+    ed.addEventListener('paste', (e) => {
+      e.preventDefault();
+      const files = [...e.clipboardData.items].filter(i => i.kind === 'file').map(i => i.getAsFile()).filter(Boolean);
+      if (insertImages(ed, files)) return;
+      const text = e.clipboardData.getData('text/plain');
+      if (text) document.execCommand('insertText', false, text);
+    });
+    // Drag and drop: selecting text and dragging it within a document moves it (native, formatting kept).
+    // Text dropped from elsewhere comes in as plain text; dropped image files become image blocks.
+    ed.addEventListener('dragstart', () => { dragFromEditor = true; });
+    ed.addEventListener('dragend', () => { dragFromEditor = false; });
+    ed.addEventListener('drop', (e) => {
+      const files = e.dataTransfer.files;
+      if (files && files.length) {
+        e.preventDefault();
+        const r = document.caretRangeFromPoint(e.clientX, e.clientY);
+        const el = r && (r.startContainer.nodeType === 1 ? r.startContainer : r.startContainer.parentElement);
+        insertImages(ed, files, el && el.closest('.blk'));
+        return;
+      }
+      if (dragFromEditor) return;
+      e.preventDefault();
+      const text = e.dataTransfer.getData('text/plain');
+      if (!text) return;
+      const r = document.caretRangeFromPoint(e.clientX, e.clientY);
+      if (r) { const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); }
+      document.execCommand('insertText', false, text);
+    });
+    // click an image to select it (Delete or Backspace removes it)
+    ed.addEventListener('mousedown', (e) => {
+      for (const b of ed.querySelectorAll('.imgblock.sel')) b.classList.remove('sel');
+      const box = e.target.closest && e.target.closest('.imgblock');
+      if (box) {
+        e.preventDefault(); ed.focus(); box.classList.add('sel');
+        const r = document.createRange(); r.selectNode(box); const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+      }
+    });
+    scroll.appendChild(ed);
+    return ed;
+  }
+  // never let a drop outside a document navigate the window away
+  document.addEventListener('dragover', (e) => { if (!e.target.closest || !e.target.closest('.ed')) e.preventDefault(); });
+  document.addEventListener('drop', (e) => { if (!e.target.closest || !e.target.closest('.ed')) e.preventDefault(); });
+
+  // ---------- tabs
+  function newTab() {
+    const t = { id: ++tabSeq, name: 'Note ' + (++noteSeq), ed: makeEditor(), edited: Date.now(), top: 0 };
+    tabs.push(t);
+    select(t);
+    return t;
+  }
+  function select(t) {
+    if (active && active !== t) active.top = scroll.scrollTop;
+    active = t;
+    for (const x of tabs) x.ed.hidden = x !== t;
+    renderTabs();
+    scroll.scrollTop = t.top;
+    markEmpty(t.ed);
+    if (!renaming) {
+      t.ed.focus();
+      const sel = getSelection();
+      if (!sel.rangeCount || !t.ed.contains(sel.anchorNode)) caretToEnd(blocksOf(t.ed).pop() || t.ed);
+    }
+    refreshBar();
+  }
+  function closeTab(t) {
+    if (tabs.length <= 1) return;
+    writeTab(t);
+    const i = tabs.indexOf(t);
+    tabs.splice(i, 1);
+    t.ed.remove();
+    if (renaming === t) renaming = null;
+    if (active === t) { active = null; select(tabs[Math.min(i, tabs.length - 1)]); }
+    else renderTabs();
+  }
+  const labelOf = (t) => t.name;
+  const tabOpacity = (t) => fadeTo(TAB_FLOOR, 1 - (Date.now() - t.edited) / TAB_MS);
+
+  function buildTab(t) {
+    const el = document.createElement('div');
+    el.className = 'tab'; el.setAttribute('role', 'tab'); el.tabIndex = 0; el.dataset.id = t.id;
+    const lab = document.createElement('span'); lab.className = 'lab'; lab.title = 'Double-click to rename';
+    const x = document.createElement('button'); x.className = 'x'; x.title = 'Close tab (Ctrl+W)'; x.setAttribute('aria-label', 'Close tab');
+    x.innerHTML = '<svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M1 1l8 8M9 1L1 9" stroke="currentColor" stroke-width="1.3"/></svg>';
+    el.append(lab, x);
+    el.addEventListener('mousedown', (e) => {
+      if (e.target.closest('.x')) return;
+      if (e.button === 1) { e.preventDefault(); closeTab(t); return; }
+      if (e.button !== 0 || renaming === t) return;
+      e.preventDefault();                               // keep focus in the document
+      if (active !== t) select(t);
+    });
+    el.addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && renaming !== t) { e.preventDefault(); select(t); } });
+    lab.addEventListener('dblclick', (e) => { e.stopPropagation(); rename(t, lab); });
+    x.addEventListener('mousedown', (e) => e.preventDefault());
+    x.addEventListener('click', (e) => { e.stopPropagation(); closeTab(t); });
+    return el;
+  }
+  function renderTabs() {
+    tabbar.hidden = tabs.length <= 1;
+    if (tabs.length <= 1) { tabbar.textContent = ''; return; }
+    const byId = new Map([...tabbar.children].map(el => [+el.dataset.id, el]));
+    for (const [id, el] of byId) if (!tabs.some(t => t.id === id)) el.remove();
+    tabs.forEach((t, i) => {
+      const el = byId.get(t.id) || buildTab(t);
+      if (tabbar.children[i] !== el) tabbar.insertBefore(el, tabbar.children[i] || null);
+    });
+    for (const el of tabbar.children) {
+      const on = !!active && +el.dataset.id === active.id;
+      el.classList.toggle('on', on); el.setAttribute('aria-selected', String(on));
+    }
+    updateTabs();
+    const on = tabbar.querySelector('.tab.on'); if (on) on.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
+  function updateTabs() {
+    for (const el of tabbar.querySelectorAll('.tab')) {
+      const t = tabs.find(x => x.id === +el.dataset.id); if (!t || renaming === t) continue;
+      const lab = el.querySelector('.lab');
+      const text = labelOf(t); if (lab.textContent !== text) lab.textContent = text;
+      lab.style.opacity = tabOpacity(t);
+    }
+  }
+  function rename(t, lab) {
+    if (renaming) return;
+    renaming = t;
+    if (active !== t) {
+      active.top = scroll.scrollTop; active = t;
+      for (const x of tabs) x.ed.hidden = x !== t;
+      scroll.scrollTop = t.top;
+      renderTabs();
+    }
+    lab.textContent = t.name;
+    lab.contentEditable = 'true';
+    lab.focus();
+    const r = document.createRange(); r.selectNodeContents(lab); const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+    let done = false;
+    const finish = (keep) => {
+      if (done) return; done = true;
+      lab.contentEditable = 'false';
+      if (keep) {
+        const v = lab.textContent.replace(/\s+/g, ' ').trim();
+        if (v) t.name = v;                              // a blank name keeps the old one
+        t.edited = Date.now();                         // renaming resets the tab's day
+      }
+      renaming = null;
+      select(t);
+    };
+    lab.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+      else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+    });
+    lab.addEventListener('paste', (e) => { e.preventDefault(); document.execCommand('insertText', false, e.clipboardData.getData('text/plain').replace(/\s+/g, ' ')); });
+    lab.addEventListener('blur', () => finish(true), { once: true });
+  }
+
+  // ---------- the clock: fade, write when due, remove blocks after the fade time, tabs after theirs
+  function tick() {
+    const now = Date.now();
+    for (const [id, h] of [...hopper]) if (now >= h.due) write(id);
+
+    for (const t of tabs) {
+      const ed = t.ed;
+      for (const b of blocksOf(ed)) {
+        if (isEmptyBlk(b)) { b.style.opacity = ''; b.style.removeProperty('--halo'); continue; }   // an empty block doesn't fade
+        const age = now - (+b.dataset.t || now);
+        if (age >= FADE_MS) {
+          if (hopper.has(b.dataset.b)) write(b.dataset.b);
+          if (t === active && onScreen(b)) leave(ed, b);
+          else quiet(ed, () => b.remove());
+        } else {
+          const x = Math.min(1, age / FADE_MS);
+          b.style.opacity = textOpacity(x).toFixed(3);
+          if (!isImage(b)) b.style.setProperty('--halo', textGlow(x).toFixed(3));
+        }
+      }
+      quiet(ed, () => tidy(ed));
+      markEmpty(ed);
+    }
+
+    for (const t of [...tabs]) if (tabs.length > 1 && renaming !== t && now - t.edited >= TAB_MS) closeTab(t);
+    updateTabs();
+  }
+
+  // ---------- the ending: its own fixed stage after the fade, the same length whatever the fade time
+  const LIFT_MS = 1500, CLOSE_DELAY_MS = 900, CLOSE_MS = 1100;   // 2.6 s in all
+  function onScreen(el) {
+    const view = scroll.getBoundingClientRect(), r = el.getBoundingClientRect();
+    return r.bottom > view.top && r.top < view.bottom;
+  }
+  function leave(ed, b) {
+    b.dataset.leaving = '1';
+    b.setAttribute('contenteditable', 'false');                  // it can't be typed into on its way out
+    const cs = getComputedStyle(b), h = b.offsetHeight;
+    b.animate([{ opacity: cs.opacity, transform: 'translateY(0)' }, { opacity: 0, transform: 'translateY(-12px)' }],
+              { duration: LIFT_MS, easing: 'ease-in', fill: 'forwards' });
+    const close = b.animate([{ height: h + 'px', marginBottom: cs.marginBottom }, { height: '0px', marginBottom: '0px' }],
+              { duration: CLOSE_MS, delay: CLOSE_DELAY_MS, easing: 'cubic-bezier(.4,0,.2,1)', fill: 'forwards' });
+    close.onfinish = () => { quiet(ed, () => { b.remove(); tidy(ed); }); markEmpty(ed); };
+  }
+
+  // ---------- toolbar and keys
+  function run(cmd) { if (!active) return; active.ed.focus(); document.execCommand(cmd, false, null); refreshBar(); }
+  for (const b of document.querySelectorAll('[data-cmd]')) {
+    b.addEventListener('mousedown', (e) => e.preventDefault());
+    b.addEventListener('click', () => run(b.dataset.cmd));
+  }
+  const btn = (id, fn) => { const b = document.getElementById(id); b.addEventListener('mousedown', (e) => e.preventDefault()); b.addEventListener('click', fn); };
+  btn('folder', () => post({ type: 'openFolder' }));
+  btn('newTab', () => newTab());
+
+  function refreshBar() {
+    for (const b of document.querySelectorAll('[data-cmd]')) {
+      if (b.dataset.cmd === 'removeFormat') continue;
+      let on = false; try { on = document.queryCommandState(b.dataset.cmd); } catch { }
+      b.classList.toggle('on', on);
+    }
+  }
+  document.addEventListener('selectionchange', refreshBar);
+
+  document.addEventListener('keydown', (e) => {
+    if (renaming || !(e.ctrlKey || e.metaKey)) return;
+    const k = e.key.toLowerCase();
+    const inDoc = !!(e.target.closest && e.target.closest('.ed'));
+    if (k === 't' && !e.shiftKey) { e.preventDefault(); newTab(); }
+    else if (k === 'w' && !e.shiftKey) { e.preventDefault(); if (active) closeTab(active); }
+    else if (k === 'tab' && tabs.length > 1) { e.preventDefault(); const i = tabs.indexOf(active); select(tabs[(i + (e.shiftKey ? tabs.length - 1 : 1)) % tabs.length]); }
+    else if (!inDoc) return;
+    else if (e.shiftKey && k === 'x') { e.preventDefault(); run('strikeThrough'); }
+    else if (e.shiftKey && (k === '8' || k === '*')) { e.preventDefault(); run('insertUnorderedList'); }
+    else if (e.shiftKey && (k === '7' || k === '&')) { e.preventDefault(); run('insertOrderedList'); }
+    else if (k === '\\') { e.preventDefault(); run('removeFormat'); }
+  });
+
+  // clicking the empty space below the text puts the caret at the end
+  scroll.addEventListener('mousedown', (e) => {
+    if (!active || (e.target !== scroll && e.target !== active.ed)) return;
+    const last = blocksOf(active.ed).pop();
+    if (!last || e.clientY <= last.getBoundingClientRect().bottom) return;
+    e.preventDefault(); active.ed.focus();
+    if (isImage(last)) { const ed = active.ed; quiet(ed, () => { const nb = emptyBlk(); ed.appendChild(nb); caretToEnd(nb); }); }
+    else caretToEnd(last);
+  });
+
+  // ---------- fade timing menu: changes apply when it closes (it closes when it loses focus)
+  const timing = document.getElementById('timing');
+  const timingBtn = document.getElementById('timingBtn');
+  const textFade = document.getElementById('textFade'), tabFade = document.getElementById('tabFade');
+  const fill = (r) => r.style.setProperty('--p', (100 * (r.value - r.min) / (r.max - r.min)) + '%');
+  const showVals = () => {
+    fill(textFade); fill(tabFade);
+    document.getElementById('textVal').textContent = TEXT_STEPS[+textFade.value][1];
+    document.getElementById('tabVal').textContent = TAB_STEPS[+tabFade.value][1];
+  };
+  function openTiming() {
+    textFade.value = textStep; tabFade.value = tabStep; showVals();
+    timing.hidden = false;
+    const r = timingBtn.getBoundingClientRect();                 // hang it just under the hourglass, inside the window
+    const w = timing.offsetWidth, centre = r.left + r.width / 2;
+    const left = Math.min(Math.max(8, centre - (w - 35)), innerWidth - w - 8);
+    timing.style.top = Math.round(r.bottom + 6) + 'px';
+    timing.style.left = Math.round(left) + 'px'; timing.style.right = 'auto';
+    timing.style.setProperty('--arrow', Math.round(left + w - centre - 5) + 'px'); timingBtn.classList.add('on'); timingBtn.setAttribute('aria-expanded', 'true');
+    textFade.focus();
+  }
+  function closeTiming(refocus) {
+    if (timing.hidden) return;
+    timing.hidden = true; timingBtn.classList.remove('on'); timingBtn.setAttribute('aria-expanded', 'false');
+    const t = +textFade.value, b = +tabFade.value;
+    if (t !== textStep || b !== tabStep) {
+      textStep = t; tabStep = b;
+      FADE_MS = TEXT_STEPS[t][0]; TAB_MS = TAB_STEPS[b][0];
+      try { localStorage.setItem('fw.timing', JSON.stringify({ text: t, tab: b })); } catch { }
+      tick();                                            // show the new times straight away
+    }
+    if (refocus && active && !renaming) active.ed.focus();
+  }
+  textFade.addEventListener('input', showVals);
+  tabFade.addEventListener('input', showVals);
+  timingBtn.addEventListener('mousedown', (e) => e.preventDefault());
+  timingBtn.addEventListener('click', () => { if (timing.hidden) openTiming(); else closeTiming(true); });
+  const reset = document.getElementById('timingReset');
+  reset.addEventListener('click', () => { textFade.value = TEXT_DEFAULT; tabFade.value = TAB_DEFAULT; showVals(); });
+  // losing focus: a press anywhere outside it, focus moving elsewhere, Escape, or the window losing focus
+  document.addEventListener('mousedown', (e) => {
+    if (!timing.hidden && !timing.contains(e.target) && !timingBtn.contains(e.target)) closeTiming(false);
+  }, true);
+  timing.addEventListener('focusout', (e) => {
+    if (e.relatedTarget && !timing.contains(e.relatedTarget) && e.relatedTarget !== timingBtn) closeTiming(false);
+  });
+  timing.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); closeTiming(true); } });
+  window.addEventListener('blur', () => closeTiming(false));
+
+  // ---------- about: closes on Close, Escape, a click outside the card, or the window losing focus
+  const about = document.getElementById('about');
+  function openAbout() { closeTiming(false); about.hidden = false; document.getElementById('aboutClose').focus(); }
+  function closeAbout(refocus) { if (about.hidden) return; about.hidden = true; if (refocus && active && !renaming) active.ed.focus(); }
+  btn('aboutBtn', openAbout);
+  document.getElementById('aboutClose').addEventListener('click', () => closeAbout(true));
+  about.addEventListener('mousedown', (e) => { if (e.target === about) { e.preventDefault(); closeAbout(true); } });
+  about.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); closeAbout(true); } });
+  window.addEventListener('blur', () => closeAbout(false));
+
+  // ---------- tuck away: on at every launch (lit); off keeps the window up when you click elsewhere
+  let tuck = true;
+  btn('tuckBtn', () => {
+    tuck = !tuck;
+    const b = document.getElementById('tuckBtn');
+    b.classList.toggle('on', tuck); b.setAttribute('aria-pressed', String(tuck));
+    b.title = 'Tuck away when I click elsewhere: ' + (tuck ? 'on' : 'off');
+    post({ type: 'tuck', on: tuck });
+  });
+
+  // ---------- host API
+  window.fw = {
+    flushAll() {
+      const out = [];
+      for (const [id, h] of hopper) { const blk = h.ed.isConnected && blkById(h.ed, id); if (blk) { const t = blockText(blk); if (t) out.push(t); } }
+      hopper.clear();
+      return out;
+    },
+    focus() { if (active && !renaming && about.hidden && timing.hidden && document.activeElement !== active.ed) active.ed.focus(); },
+    about() { openAbout(); }
+  };
+
+  newTab();
+  setInterval(tick, TICK_MS);
+})();
+</script>
+</body>
+</html>
